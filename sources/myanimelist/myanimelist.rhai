@@ -198,6 +198,33 @@ fn item_to_series(item) {
     }
 }
 
+// GET a Jikan list page. Jikan allows ~3 requests a second and 60 a minute,
+// and a catalog sync pages fast, so a 429 is retried after a pause and then
+// thrown as a rate limit (the sync waits it out). It used to come back as ()
+// and read as an empty page: three of those ended the sync with nothing
+// found (prod, 2026-11-30).
+fn jikan_list(url) {
+    let last = "";
+    for attempt in 0..3 {
+        if attempt > 0 { browser_sleep(1500 * attempt); }
+        let response = "";
+        try { response = http_get(url); }
+        catch (e) { last = `${e}`; continue; }
+        if response == () || response == "" { last = "empty reply"; continue; }
+        let json = ();
+        try { json = json_parse(response); } catch { last = "non-JSON reply"; continue; }
+        if type_of(json) != "map" { last = "unexpected reply"; continue; }
+        if json.data != () { return json; }
+        let status = if json.status == () { "" } else { `${json.status}` };
+        if status == "404" { return json; }
+        last = `error ${status}: ${if json.message == () { "no data" } else { json.message }}`;
+    }
+    if last.contains("429") || last.to_lower().contains("rate") {
+        throw `MyAnimeList (Jikan) rate limit (429): ${last}`;
+    }
+    throw `MyAnimeList (Jikan) list request failed: ${last}`;
+}
+
 // Map a Jikan list response into a SearchResult.
 fn list_result(json, page) {
     if json == () || json.data == () {
@@ -250,13 +277,13 @@ fn get_series(id_or_url, auth) {
 // start_date desc, which surfaced unreleased and junk entries first.)
 fn get_latest_updates(page, auth) {
     let p = page_or_one(page);
-    list_result(jikan_get(`${BASE_URL}/top/manga?filter=publishing&page=${p}&limit=25`), p)
+    list_result(jikan_list(`${BASE_URL}/top/manga?filter=publishing&page=${p}&limit=25`), p)
 }
 
 // Most popular manga
 fn get_popular(page, auth) {
     let p = page_or_one(page);
-    list_result(jikan_get(`${BASE_URL}/top/manga?filter=bypopularity&page=${p}&limit=25`), p)
+    list_result(jikan_list(`${BASE_URL}/top/manga?filter=bypopularity&page=${p}&limit=25`), p)
 }
 
 // Resolve manga title to MAL ID
